@@ -142,3 +142,60 @@ test(
     }
   },
 );
+
+// EF1 / ENF6 • les mutations sont limitées à des copies temporaires.
+const { spawnSync } = require("node:child_process");
+const { tmpdir } = require("node:os");
+const sourceAlberti = path.join(HOME_DIR, "S20_Dom_Alberti.pla");
+
+function copieAlberti(t, modifier, nom = path.basename(sourceAlberti)) {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), "adom-ef1-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, nom);
+  fs.writeFileSync(file, modifier(fs.readFileSync(sourceAlberti, "utf8")));
+  return file;
+}
+
+test("EF1 • le BOM UTF-8 est signalé sans altérer le planning", (t) => {
+  const file = copieAlberti(t, text => "\uFEFF" + text);
+  const result = parsePlaFile(file);
+  assert.deepEqual(result.anomalies.map(a => [a.severity, a.message]),
+    [["warning", "UTF-8 BOM ignored"]]);
+  assert.deepEqual(result.planning.slots, parsePlaFile(sourceAlberti).planning.slots);
+});
+
+test("ENF6 • un fichier tronqué ne bloque pas la lecture des six autres", (t) => {
+  const file = copieAlberti(t, text => text.replace("Alberti", "Martin").split("\r\n").slice(0, 10).join("\r\n"), "S20_Dom_Martin.pla");
+  const r = validatePaths([file, DATA_DIR]);
+  assert.equal(r.files.length, 7);
+  assert.equal(r.withErrors, 1);
+  assert.equal(r.files.filter(f => f.errors === 0).length, 6);
+  assert.ok(r.anomalies.some(a => a.file === file && a.severity === "error" &&
+    /expected 50 lines, got 10/.test(a.message)));
+});
+
+function lancerValidation(...args) {
+  const r = spawnSync(process.execPath, ["src/cli.js", "validate", ...args],
+    { cwd: PROJECT_ROOT, encoding: "utf8", timeout: 15000 });
+  assert.ifError(r.error);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  return r.stderr;
+}
+
+test("EF1 • --strict convertit l’avertissement 8h de la ligne 18 en erreur", () => {
+  const file = path.join(WORKER_DIR, "S20_Int_Gross.pla");
+  const normal = parsePlaFile(file).anomalies;
+  assert.equal(normal.length, 1);
+  assert.equal(normal[0].severity, "warning");
+  assert.equal(normal[0].line, 18);
+  assert.match(normal[0].message, /8h/);
+  assert.deepEqual(parsePlaFile(file, { strict: true }).anomalies,
+    [{ ...normal[0], severity: "error" }]);
+  assert.match(lancerValidation(DATA_DIR, "--strict"), /S20_Int_Gross\.pla:18 .*8h/);
+});
+
+test("ENF6 • la CLI situe la deuxième cellule de la ligne 3", (t) => {
+  const file = copieAlberti(t, text => text.replace("vide;vide;", "vide;???;"));
+  const errors = lancerValidation(file);
+  assert.ok(errors.includes(file + ":3:2 – invalid home cell"), errors);
+});
