@@ -140,7 +140,7 @@ program
   .command("import-ics", "Import an iCalendar agenda as worker PLA plannings (EF7)")
   .argument("<file>", "iCalendar (.ics) file to import")
   .option("--worker <worker>", 'Worker as "Name -- Function", e.g. "M. Champs -- Infirmière"', { required: true })
-  .option("--output <dir>", "Directory where the PLA files are written", { required: true })
+  .option("--out <dir>", "Directory where the PLA files are written", { required: true })
   .option("--year <year>", "Year of the agenda (default: current year)")
   .option("--from <week>", "First ISO week to import (default: 1)")
   .option("--to <week>", "Last ISO week to import (default: 52)")
@@ -168,15 +168,15 @@ program
     let anomalies = result.anomalies;
     let written = [];
     if (result.files.length > 0) {
-      const output = writePlaFiles(result.files, options.output, { force: options.force });
-      written = output.written;
-      anomalies = [...anomalies, ...output.anomalies];
+      const out = writePlaFiles(result.files, options.out, { force: options.force });
+      written = out.written;
+      anomalies = [...anomalies, ...out.anomalies];
     }
 
     // --verify : comparaison avec les plannings de référence (EF3).
     let conflicts = [];
     if (options.verify && written.length > 0) {
-      const verification = verifyImport(options.output, [options.verify], importOptions);
+      const verification = verifyImport(options.out, [options.verify], importOptions);
       conflicts = verification.conflicts;
       anomalies = [...anomalies, ...verification.anomalies];
     }
@@ -221,7 +221,7 @@ program
   .argument("<paths...>", "PLA files or directories (scanned recursively)")
   .option("--worker <worker>", 'Worker name, e.g. "M. Champs" or "M. Champs -- Infirmière"')
   .option("--client <client>", 'Client name, e.g. "M. Jeannot"')
-  .option("--output <file>", "iCalendar (.ics) file to write", { required: true })
+  .option("--out <file>", "iCalendar (.ics) file to write", { required: true })
   .option("--year <year>", "Year of the plannings (default: current year)")
   .option("--from <week>", "First ISO week to export (default: first covered week)")
   .option("--to <week>", "Last ISO week to export (default: last covered week)")
@@ -246,9 +246,9 @@ program
     let anomalies = result.anomalies;
     let written = null;
     if (result.content !== null) {
-      const output = writeIcsFile(result.content, options.output, { force: options.force });
-      written = output.written;
-      anomalies = [...anomalies, ...output.anomalies];
+      const out = writeIcsFile(result.content, options.out, { force: options.force });
+      written = out.written;
+      anomalies = [...anomalies, ...out.anomalies];
     }
 
     // Détail des anomalies, puis fichier écrit.
