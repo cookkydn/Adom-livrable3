@@ -82,4 +82,25 @@ test("findPerson ignores null entries and prefers a matching type for duplicate 
     person: homePlanning.person,
     plannings: [homePlanning],
   });
+  assert.deepEqual(findPerson("M. Alberti", "worker", [null, workerPlanning, homePlanning]), {
+    status: "found",
+    person: workerPlanning.person,
+    plannings: [workerPlanning],
+  });
+});
+
+test("findPerson handles empty input and opposite type in both directions (EF2-1)", () => {
+  const workerPlanning = planning("worker", "c gross", 20, 20);
+  const homePlanning = planning("home", "m alberti", 20, 20);
+
+  assert.deepEqual(findPerson("", "home", [homePlanning, workerPlanning]), { status: "not-found" });
+  assert.deepEqual(findPerson("   ", "worker", [homePlanning, workerPlanning]), { status: "not-found" });
+  assert.deepEqual(findPerson("C. Gross", "home", [homePlanning, workerPlanning]), {
+    status: "wrong-type",
+    actualType: "worker",
+  });
+  assert.deepEqual(findPerson("M. Alberti", "worker", [homePlanning, workerPlanning]), {
+    status: "wrong-type",
+    actualType: "home",
+  });
 });

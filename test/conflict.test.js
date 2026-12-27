@@ -104,6 +104,21 @@ test("C4 : plusieurs fichiers de la même personne couvrent la semaine", () => {
   assert.deepEqual(result.invalidFiles, []);
 });
 
+test("C4 sur un même domicile ne déclenche pas de faux C3", () => {
+  const first = creerPla("S20_Dom_C4NoC3-A.pla", "home", "M. Alberti", [
+    { index: 13, day: 0, text: "Infirmière (C. Gross)" },
+  ]);
+  const second = creerPla("S20_Dom_C4NoC3-B.pla", "home", "M. Alberti", [
+    { index: 13, day: 0, text: "Infirmière (C. Gross)" },
+  ]);
+  const worker = creerPla("S20_Int_C4NoC3-Gross.pla", "worker", "C. Gross", [
+    { index: 13, day: 0, text: `M. Alberti (${ADDRESS})` },
+  ]);
+  const result = detectConflicts({ paths: [first, second, worker], week: 20 });
+  assert.equal(result.summary.parType.C4, 1);
+  assert.equal(result.summary.parType.C3, 0);
+});
+
 test("un intervenant sans planning est compté à part, sans conflit", () => {
   const home = creerPla("S20_Dom_nonverifiable.pla", "home", "M. Alberti", [
     { index: 13, day: 0, text: "Infirmière (Sodoxa)" },
