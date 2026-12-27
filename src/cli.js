@@ -140,7 +140,7 @@ program
   .command("import-ics", "Import an iCalendar agenda as worker PLA plannings (EF7)")
   .argument("<file>", "iCalendar (.ics) file to import")
   .option("--worker <worker>", 'Worker as "Name -- Function", e.g. "M. Champs -- Infirmière"', { required: true })
-  .option("--out <dir>", "Directory where the PLA files are written", { required: true })
+  .option("--output <dir>", "Directory where the PLA files are written", { required: true })
   .option("--year <year>", "Year of the agenda (default: current year)")
   .option("--from <week>", "First ISO week to import (default: 1)")
   .option("--to <week>", "Last ISO week to import (default: 52)")
@@ -168,9 +168,9 @@ program
     let anomalies = result.anomalies;
     let written = [];
     if (result.files.length > 0) {
-      const out = writePlaFiles(result.files, options.out, { force: options.force });
-      written = out.written;
-      anomalies = [...anomalies, ...out.anomalies];
+      const output = writePlaFiles(result.files, options.out, { force: options.force });
+      written = output.written;
+      anomalies = [...anomalies, ...output.anomalies];
     }
 
     // --verify : comparaison avec les plannings de référence (EF3).
@@ -221,7 +221,7 @@ program
   .argument("<paths...>", "PLA files or directories (scanned recursively)")
   .option("--worker <worker>", 'Worker name, e.g. "M. Champs" or "M. Champs -- Infirmière"')
   .option("--client <client>", 'Client name, e.g. "M. Jeannot"')
-  .option("--out <file>", "iCalendar (.ics) file to write", { required: true })
+  .option("--output <file>", "iCalendar (.ics) file to write", { required: true })
   .option("--year <year>", "Year of the plannings (default: current year)")
   .option("--from <week>", "First ISO week to export (default: first covered week)")
   .option("--to <week>", "Last ISO week to export (default: last covered week)")
@@ -246,9 +246,9 @@ program
     let anomalies = result.anomalies;
     let written = null;
     if (result.content !== null) {
-      const out = writeIcsFile(result.content, options.out, { force: options.force });
-      written = out.written;
-      anomalies = [...anomalies, ...out.anomalies];
+      const output = writeIcsFile(result.content, options.out, { force: options.force });
+      written = output.written;
+      anomalies = [...anomalies, ...output.anomalies];
     }
 
     // Détail des anomalies, puis fichier écrit.
@@ -464,7 +464,7 @@ Options:
   --worker <name> Worker name when arg1 is "intervenant"
   --from <week>   Start week (default: 1)
   --to <week>     End week (default: 52)
-  --out <file>    Output SVG file (default: "weekly_interventions.svg")
+  --output <file>    Output SVG file (default: "weekly_interventions.svg")
   --force         Overwrite existing output file
   --strict        Turn warnings into errors
   `)
@@ -475,7 +475,7 @@ Options:
   .option("--worker <name>", "Worker name")
   .option("--from <week>", "First week (default: 1)")
   .option("--to <week>", "Last week (default: 52)")
-  .option("--out <file>", "Output SVG file", { default: "weekly_interventions.svg" })
+  .option("--output <file>", "Output SVG file", { default: "weekly_interventions.svg" })
   .option("--force", "Overwrite existing output file")
   .option("--strict", "Turn warnings into errors")
   .action(async ({ args, options }) => {
@@ -521,7 +521,7 @@ Options:
       return;
     }
 
-    const outPath = options.out || "weekly_interventions.svg";
+    const outPath = options.output || "weekly_interventions.svg";
     if (path.extname(outPath).toLowerCase() !== ".svg") {
       console.error("Unsupported output extension: expected .svg.");
       process.exitCode = 1;
@@ -597,14 +597,14 @@ Arguments (2 max):
 
 Options:
   --dir <dir>   PLA directory (default: ".")
-  --out <file>  Output SVG file (default: "daily_workers.svg")
+  --output <file>  Output SVG file (default: "daily_workers.svg")
   --force       Overwrite existing output file
   --strict      Turn warnings into errors
   `)
   .argument("<arg1>", "Client / home name")
   .argument("<arg2>", "Week number")
   .option("--dir <dir>", "PLA directory", { default: "." })
-  .option("--out <file>", "Output SVG file", { default: "daily_workers.svg" })
+  .option("--output <file>", "Output SVG file", { default: "daily_workers.svg" })
   .option("--force", "Overwrite existing output file")
   .option("--strict", "Turn warnings into errors")
   .action(async ({ args, options }) => {
@@ -624,7 +624,7 @@ Options:
       return;
     }
 
-    const outPath = options.out || "daily_workers.svg";
+    const outPath = options.output || "daily_workers.svg";
     if (path.extname(outPath).toLowerCase() !== ".svg") {
       console.error("Unsupported output extension: expected .svg.");
       process.exitCode = 1;
