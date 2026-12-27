@@ -44,17 +44,11 @@ function construireListePerson(plannings, typePrefere) {
   return personnes;
 }
 
-/**
- * Recherche une personne par nom normalisé, en distinguant inconnue et mauvais type.
- * @param {string} nomSaisi
- * @param {"home"|"worker"} typeAttendu
- * @param {Array<object>} plannings
- * @returns {{status: "found", person: object, plannings: Array<object>}|
- *           {status: "not-found"}|
- *           {status: "wrong-type", actualType: "home"|"worker"}}
- */
+// Recherche une personne par nom normalisé (gère homonyme home/worker et mauvais type, EF2-1).
 function findPerson(nomSaisi, typeAttendu, plannings) {
-  const cible = normalizeName(nomSaisi);
+  const cible = normalizeName(typeof nomSaisi === "string" ? nomSaisi : "");
+  if (!cible) return { status: "not-found" };
+
   const listePersonnes = construireListePerson(plannings, typeAttendu);
   if (!listePersonnes.has(cible)) return { status: "not-found" };
 
@@ -63,7 +57,7 @@ function findPerson(nomSaisi, typeAttendu, plannings) {
   );
   const bonsTypes = correspondants.filter((planning) => planning.type === typeAttendu);
   if (bonsTypes.length === 0) {
-    return { status: "wrong-type", actualType: listePersonnes.get(cible)  };
+    return { status: "wrong-type", actualType: listePersonnes.get(cible) };
   }
   return { status: "found", person: bonsTypes[0].person, plannings: bonsTypes };
 }
