@@ -7,51 +7,28 @@ const { collecterPlanningsValides, findPerson, JOURS } = require("./consult");
 const MIN_WEEK = 1;
 const MAX_WEEK = 53;
 const SLOT_COUNT = 48;
+const OVERLAP_REGEX = /^overlapping periods for /;
 
-/** Convertit une cellule PLA vide ou « vide » en chaîne vide. 
- * @param {unknown} value @returns {string} 
- * */
 function cellText(value) {
   const text = typeof value === "string" ? value.trim() : "";
   return !text || normalizeName(text) === "vide" ? "" : text;
 }
 
-/** Extrait les éléments séparés par la dernière paire de parenthèses d'une cellule. 
- * @param {string} value 
- * @returns {{label:string, detail:string}|null} 
- * */
 function parseCell(value) {
   const text = cellText(value);
   const match = /^(.*?)\s*\((.*)\)$/.exec(text);
   return match ? { label: match[1].trim(), detail: match[2].trim() } : null;
 }
 
-/** Renvoie les fichiers invalides du rapport en conservant l'information d'anomalies. 
- * @param {object} report 
- * @param {Set<string>} [pathsRetenus] 
- * @returns {Array<object>} 
- * */
-function listInvalidFiles(report, pathsRetenus = new Set()) {
-  return (report.files || []).filter((file) => file.errors > 0 && !pathsRetenus.has(file.path))
-    .map((file) => ({
-      path: file.path,
-      errors: file.errors,
-      warnings: file.warnings,
-      anomalies: (report.anomalies || []).filter((item) => item.file === file.path),
-    }));
+function isOverlapAnomaly(anomaly) {
+  return Boolean(anomaly && OVERLAP_REGEX.test(anomaly.message));
 }
 
-/** Rend une heure en format français HHhMM à partir d'un index de créneau. 
- * @param {number} index 
- * @returns {string} */
 function formatTime(index) {
   const minutes = index * 30;
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}h${String(minutes % 60).padStart(2, "0")}`;
 }
 
-/** Construit la liste de semaines demandée ou renvoie une erreur codée. 
- * @param {object} options 
- * @returns {{ok:boolean,range?:object,code?:string,message?:string}} */
 function getRange(options) {
   if (options.week !== undefined) {
     if (!Number.isInteger(options.week) || options.week < MIN_WEEK || options.week > MAX_WEEK) {
@@ -67,33 +44,11 @@ function getRange(options) {
   return { ok: true, range: { from, to } };
 }
 
-/** Recherche le planning unique d'une personne et d'un type couvrant une semaine. 
- * @param {Array<object>} plannings 
- * @param {string} normalized 
- * @param {string} type 
- * @param {number} week 
- * @returns {object|null} 
- * */
-function findAtWeek(plannings, normalized, type, week) {
-  return plannings.find((p) => p.type === type && p.person?.normalized === normalized &&
-    p.period && p.period.firstWeek <= week && week <= p.period.lastWeek) || null;
-}
-
-/** Lit la valeur brute d'une cellule (jour et créneau) d'un planning. 
- * @param {object|null} planning 
- * @param {number} day 
- * @param {number} slot 
- * @returns {string} 
- * */
 function getCell(planning, day, slot) {
   return planning && Array.isArray(planning.slots) && Array.isArray(planning.slots[slot])
     ? cellText(planning.slots[slot][day]) : "";
 }
 
-/** Regroupe les conflits par semaine et par personne pour les futurs rendus. 
- * @param {Array<object>} conflicts 
- * @returns {{parSemaine:object,parPersonne:object}} 
- * */
 function groupConflicts(conflicts) {
   const parSemaine = {};
   const parPersonne = {};
@@ -104,12 +59,6 @@ function groupConflicts(conflicts) {
   return { parSemaine, parPersonne };
 }
 
-/** Ajoute un conflit au plus une fois selon sa signature métier. 
- * @param {Array<object>} conflicts 
- * @param {Set<string>} seen 
- * @param {object} conflict 
- * @returns {void} 
- * */
 function addConflict(conflicts, seen, conflict) {
   const signature = [conflict.type, conflict.week, conflict.jour, conflict.slotIndex,
     ...(conflict.personnes || []).map(normalizeName).sort()].join("|");
@@ -118,27 +67,218 @@ function addConflict(conflicts, seen, conflict) {
   conflicts.push(conflict);
 }
 
-/** Construit un enregistrement commun de conflit de créneau. 
- * @param {string} type 
- * @param {number} week 
- * @param {number} day 
- * @param {number} slot 
- * @param {Array<string>} personnes 
- * @param {object} versionDomicile 
- * @param {object} versionIntervenant 
- * @param {string} message 
- * @returns {object} 
- * */
-function makeSlotConflict(type, week, day, slot, personnes, versionDomicile, versionIntervenant, message) {
-  return { type, gravite: "erreur", week, jour: JOURS[day], slotIndex: slot,
-    debut: formatTime(slot), fin: formatTime(slot + 1), personnes,
-    versionDomicile, versionIntervenant, message };
+function addNonVerifiable(nonVerifiables, seenNonVerifiable, key, entry) {
+  if (seenNonVerifiable.has(key)) return;
+  seenNonVerifiable.add(key);
+  nonVerifiables.push(entry);
 }
 
-/** Détecte les conflits EF3 à partir de chemins PLA et filtres facultatifs. 
- * @param {{paths?:string|string[],dossier?:string|string[],from?:number,to?:number,week?:number,client?:string,worker?:string,strict?:boolean}} options 
- * @returns {object} Résultat métier ou erreur codée. 
- * */
+function makeSlotConflict(type, week, day, slot, personnes, versionDomicile, versionIntervenant, message) {
+  return {
+    type,
+    gravite: "erreur",
+    week,
+    jour: JOURS[day],
+    slotIndex: slot,
+    debut: formatTime(slot),
+    fin: formatTime(slot + 1),
+    personnes,
+    versionDomicile,
+    versionIntervenant,
+    message,
+  };
+}
+
+// Sépare les fichiers valides (y compris ceux avec C4) des fichiers invalides sur le format.
+function splitValidAndInvalid(report) {
+  const overlapCounts = new Map();
+  for (const anomaly of report.anomalies || []) {
+    if (anomaly.severity === "error" && isOverlapAnomaly(anomaly)) {
+      overlapCounts.set(anomaly.file, (overlapCounts.get(anomaly.file) || 0) + 1);
+    }
+  }
+  const effectiveErrors = (file) => Math.max(0, file.errors - (overlapCounts.get(file.path) || 0));
+  const validReport = {
+    ...report,
+    files: (report.files || []).map((file) => (effectiveErrors(file) === 0 ? { ...file, errors: 0 } : file)),
+  };
+  const plannings = collecterPlanningsValides(validReport);
+  const invalidFiles = (report.files || [])
+    .filter((file) => effectiveErrors(file) > 0)
+    .map((file) => ({
+      path: file.path,
+      errors: effectiveErrors(file),
+      warnings: file.warnings,
+      anomalies: (report.anomalies || []).filter((item) => item.file === file.path && !isOverlapAnomaly(item)),
+    }));
+  return { plannings, invalidFiles };
+}
+
+// C4 : fichiers multiples d'une même personne couvrant la même semaine.
+function detectC4ForWeek(week, weekPlannings, filterNormalized, conflicts, seen) {
+  const grouped = new Map();
+  for (const p of weekPlannings) {
+    const key = `${p.type}|${p.person.normalized}`;
+    (grouped.get(key) || grouped.set(key, []).get(key)).push(p);
+  }
+  for (const group of grouped.values()) {
+    if (group.length < 2) continue;
+    const p = group[0];
+    if (filterNormalized && p.person.normalized !== filterNormalized) continue;
+    addConflict(conflicts, seen, {
+      type: "C4",
+      gravite: "erreur",
+      week,
+      jour: null,
+      slotIndex: null,
+      debut: null,
+      fin: null,
+      personnes: [p.person.raw],
+      fichiers: group.map((item) => item.source.path),
+      versionDomicile: p.type === "home" ? { fichiers: group.map((item) => item.source.fileName) } : null,
+      versionIntervenant: p.type === "worker" ? { fichiers: group.map((item) => item.source.fileName) } : null,
+      message: `Multiple files for ${p.person.raw} cover week ${week}.`,
+    });
+  }
+}
+
+// C3 : le même intervenant figure dans au moins deux domiciles distincts au même créneau.
+function detectC3ForWeek(week, homes, byWorker, selected, conflicts, seen) {
+  for (let day = 0; day < JOURS.length; day += 1) {
+    for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+      const appearances = new Map();
+      for (const home of homes) {
+        const parsed = parseCell(getCell(home, day, slot));
+        if (!parsed) continue;
+        const who = normalizeName(parsed.detail);
+        const byDistinctHome = appearances.get(who) || new Map();
+        if (!byDistinctHome.has(home.person.normalized)) {
+          byDistinctHome.set(home.person.normalized, { home, role: parsed.label });
+        }
+        appearances.set(who, byDistinctHome);
+      }
+      for (const [workerId, distinctHomes] of appearances) {
+        const items = [...distinctHomes.values()];
+        if (items.length < 2) continue;
+        const worker = byWorker.get(workerId) || null;
+        if (!worker) continue;
+        if (!items.some((item) => selected(item.home, worker))) continue;
+        const names = [worker.person.raw, ...items.map((item) => item.home.person.raw)];
+        addConflict(conflicts, seen, makeSlotConflict(
+          "C3",
+          week,
+          day,
+          slot,
+          names,
+          { domiciles: items.map((item) => ({ client: item.home.person.raw, address: item.home.person.address, intervenant: item.role })) },
+          { intervenant: worker.person.raw, valeur: getCell(worker, day, slot) },
+          `The same worker is scheduled at multiple homes in the same time slot: ${items.map((item) => item.home.person.raw).join(", ")}.`,
+        ));
+      }
+    }
+  }
+}
+
+// C1 : le domicile affecte un intervenant absent ou occupé ailleurs.
+function detectC1ForWeek(week, homes, byWorker, byHome, selected, conflicts, seen, nonVerifiables, seenNonVerifiable) {
+  for (const home of homes) {
+    for (let day = 0; day < JOURS.length; day += 1) {
+      for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+        const homeText = getCell(home, day, slot);
+        const homeCell = parseCell(homeText);
+        if (!homeCell) continue;
+        const workerId = normalizeName(homeCell.detail);
+        const worker = byWorker.get(workerId) || null;
+        if (!worker) {
+          if (selected(home, null)) {
+            const key = [week, day, slot, workerId, home.person.normalized].join("|");
+            addNonVerifiable(nonVerifiables, seenNonVerifiable, key, {
+              week,
+              jour: JOURS[day],
+              slotIndex: slot,
+              debut: formatTime(slot),
+              fin: formatTime(slot + 1),
+              personne: homeCell.detail,
+              role: homeCell.label,
+              domicile: home.person.raw,
+              adresse: home.person.address,
+              source: "domicile",
+              message: `Worker ${homeCell.detail} is assigned but no valid worker planning is loaded.`,
+            });
+          }
+          continue;
+        }
+        if (!selected(home, worker)) continue;
+        const workerCellText = getCell(worker, day, slot);
+        const workerCell = parseCell(workerCellText);
+        const workerHome = workerCell ? byHome.get(normalizeName(workerCell.label)) : null;
+        const agrees = workerCell && normalizeName(workerCell.label) === home.person.normalized;
+        if (!agrees) {
+          addConflict(conflicts, seen, makeSlotConflict(
+            "C1",
+            week,
+            day,
+            slot,
+            [home.person.raw, worker.person.raw],
+            { domicile: home.person.raw, adresse: home.person.address, intervenantAttendu: worker.person.raw, role: homeCell.label, valeur: homeText },
+            { intervenant: worker.person.raw, domicileAttendu: workerCell?.label || null, adresseAttendue: workerCell?.detail || null, domicileObserve: workerHome?.person.raw || null, valeur: workerCellText || "vide" },
+            `Home ${home.person.raw} expects ${homeCell.label} (${worker.person.raw}); ${worker.person.raw}'s planning lists ${workerCellText || "empty"}.`,
+          ));
+        }
+      }
+    }
+  }
+}
+
+// C2 : l'intervenant prévoit un domicile qui est vide ou attribué à un autre intervenant.
+function detectC2ForWeek(week, workers, byHome, selected, conflicts, seen, nonVerifiables, seenNonVerifiable) {
+  for (const worker of workers) {
+    for (let day = 0; day < JOURS.length; day += 1) {
+      for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+        const workerText = getCell(worker, day, slot);
+        const workerCell = parseCell(workerText);
+        if (!workerCell || normalizeName(workerCell.label) === "indisponible") continue;
+        const home = byHome.get(normalizeName(workerCell.label));
+        if (!home) {
+          if (selected(null, worker)) {
+            const key = [week, day, slot, worker.person.normalized, normalizeName(workerCell.label)].join("|");
+            addNonVerifiable(nonVerifiables, seenNonVerifiable, key, {
+              week,
+              jour: JOURS[day],
+              slotIndex: slot,
+              debut: formatTime(slot),
+              fin: formatTime(slot + 1),
+              personne: workerCell.label,
+              adresse: workerCell.detail,
+              intervenant: worker.person.raw,
+              source: "intervenant",
+              message: `Home ${workerCell.label} is listed but no valid home planning is loaded.`,
+            });
+          }
+          continue;
+        }
+        if (!selected(home, worker)) continue;
+        const homeText = getCell(home, day, slot);
+        const homeCell = parseCell(homeText);
+        const agrees = homeCell && normalizeName(homeCell.detail) === worker.person.normalized;
+        if (!agrees) {
+          addConflict(conflicts, seen, makeSlotConflict(
+            "C2",
+            week,
+            day,
+            slot,
+            [worker.person.raw, home.person.raw],
+            { domicile: home.person.raw, adresse: home.person.address, intervenantObserve: homeCell?.detail || null, valeur: homeText || "vide" },
+            { intervenant: worker.person.raw, domicileAttendu: home.person.raw, adresseAttendue: workerCell.detail, valeur: workerText },
+            `Worker ${worker.person.raw} lists ${home.person.raw}; the planning for ${home.person.raw} lists ${homeText || "empty"}.`,
+          ));
+        }
+      }
+    }
+  }
+}
+
+// Point d'entrée EF3 : valide les chemins PLA et retourne les conflits C1..C4 et créneaux non vérifiables.
 function detectConflicts(options = {}) {
   const rangeResult = getRange(options);
   if (!rangeResult.ok) return { ok: false, code: rangeResult.code, message: rangeResult.message };
@@ -146,26 +286,11 @@ function detectConflicts(options = {}) {
   if (options.client !== undefined && options.worker !== undefined) {
     return { ok: false, code: "INVALID_FILTER", message: "Only one of --client or --worker may be provided." };
   }
+
   const paths = options.paths ?? options.dossier;
   const inputPaths = paths === undefined ? [] : (Array.isArray(paths) ? paths : [paths]);
   const report = validatePaths(inputPaths, { strict: Boolean(options.strict) });
-
-  // validatePaths signale déjà les recouvrements de période d'une même personne.
-  // Ces anomalies croisées sont les C4 recherchés par EF3, pas des erreurs de format.
-  const overlapCounts = new Map();
-  for (const anomaly of report.anomalies || []) {
-    if (anomaly.severity === "error" && /^overlapping periods for /.test(anomaly.message)) {
-      overlapCounts.set(anomaly.file, (overlapCounts.get(anomaly.file) || 0) + 1);
-    }
-  }
-  const effectiveErrors = (file) => Math.max(0, file.errors - (overlapCounts.get(file.path) || 0));
-  const validReport = { ...report, files: (report.files || []).map((file) =>
-    effectiveErrors(file) === 0 ? { ...file, errors: 0 } : file) };
-  const plannings = collecterPlanningsValides(validReport);
-  const invalidFiles = (report.files || []).filter((file) => effectiveErrors(file) > 0).map((file) => ({
-    path: file.path, errors: effectiveErrors(file), warnings: file.warnings,
-    anomalies: (report.anomalies || []).filter((item) => item.file === file.path && !/^overlapping periods for /.test(item.message)),
-  }));
+  const { plannings, invalidFiles } = splitValidAndInvalid(report);
   if (plannings.length === 0) {
     return { ok: false, code: "NO_VALID_FILE", message: "No valid, usable PLA file was found.", details: { invalidFiles } };
   }
@@ -196,114 +321,10 @@ function detectConflicts(options = {}) {
     const byWorker = new Map(workers.map((p) => [p.person.normalized, p]));
     const byHome = new Map(homes.map((p) => [p.person.normalized, p]));
 
-    // C4 : fichiers multiples d'une même personne couvrant la même semaine.
-    const grouped = new Map();
-    for (const p of weekPlannings) {
-      const key = `${p.type}|${p.person.normalized}`;
-      grouped.set(key, [...(grouped.get(key) || []), p]);
-    }
-    for (const group of grouped.values()) {
-      if (group.length < 2) continue;
-      const p = group[0];
-      if (filterNormalized && p.person.normalized !== filterNormalized) continue;
-      addConflict(conflicts, seen, {
-        type: "C4", gravite: "erreur", week, jour: null, slotIndex: null, debut: null, fin: null,
-        personnes: [p.person.raw], fichiers: group.map((item) => item.source.path),
-        versionDomicile: p.type === "home" ? { fichiers: group.map((item) => item.source.fileName) } : null,
-        versionIntervenant: p.type === "worker" ? { fichiers: group.map((item) => item.source.fileName) } : null,
-        message: `Multiple files for ${p.person.raw} cover week ${week}.`,
-      });
-    }
-
-    // C3 : le même intervenant figure dans deux domiciles distincts au même créneau.
-    for (let day = 0; day < JOURS.length; day += 1) for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
-      const appearances = new Map();
-      for (const home of homes) {
-        const parsed = parseCell(getCell(home, day, slot));
-        if (!parsed) continue;
-        const who = normalizeName(parsed.detail);
-        const list = appearances.get(who) || [];
-        list.push({ home, role: parsed.label });
-        appearances.set(who, list);
-      }
-      for (const [workerId, items] of appearances) {
-        if (items.length < 2) continue;
-        const worker = byWorker.get(workerId) || null;
-        // Sans planning intervenant chargé, l'identité est non vérifiable : ne pas créer de C3.
-        if (!worker) continue;
-        if (!selected(items[0].home, worker) && !items.some((item) => selected(item.home, worker))) continue;
-        const names = [worker?.person.raw || items[0].home.slots && parseCell(getCell(items[0].home, day, slot))?.detail,
-          ...items.map((item) => item.home.person.raw)];
-        addConflict(conflicts, seen, makeSlotConflict("C3", week, day, slot, names,
-          { domiciles: items.map((item) => ({ client: item.home.person.raw, address: item.home.person.address, intervenant: item.role })) },
-          worker ? { intervenant: worker.person.raw, valeur: getCell(worker, day, slot) } : null,
-          `The same worker is scheduled at multiple homes in the same time slot: ${items.map((item) => item.home.person.raw).join(", ")}.`));
-      }
-    }
-
-    // C1 le planning du domicile affecte un intervenant alors que son planning est vide ou avec un autre domicile.
-    for (const home of homes) for (let day = 0; day < JOURS.length; day += 1) for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
-      const homeText = getCell(home, day, slot);
-      const homeCell = parseCell(homeText);
-      if (homeCell) {
-        const workerId = normalizeName(homeCell.detail);
-        const worker = byWorker.get(workerId) || null;
-        if (!worker) {
-          if (selected(home, null)) {
-            const key = [week, day, slot, workerId, home.person.normalized].join("|");
-            if (!seenNonVerifiable.has(key)) {
-              seenNonVerifiable.add(key);
-              nonVerifiables.push({ week, jour: JOURS[day], slotIndex: slot, debut: formatTime(slot), fin: formatTime(slot + 1),
-                personne: homeCell.detail, role: homeCell.label, domicile: home.person.raw, adresse: home.person.address,
-                source: "domicile", message: `Worker ${homeCell.detail} is assigned but no valid worker planning is loaded.` });
-            }
-          }
-        } else if (selected(home, worker)) {
-          const workerCellText = getCell(worker, day, slot);
-          const workerCell = parseCell(workerCellText);
-          const workerHome = workerCell ? byHome.get(normalizeName(workerCell.label)) : null;
-          const agrees = workerCell && normalizeName(workerCell.label) === home.person.normalized;
-          if (!agrees) {
-            addConflict(conflicts, seen, makeSlotConflict("C1", week, day, slot,
-              [home.person.raw, worker.person.raw],
-              { domicile: home.person.raw, adresse: home.person.address, intervenantAttendu: worker.person.raw, role: homeCell.label, valeur: homeText },
-              { intervenant: worker.person.raw, domicileAttendu: workerCell?.label || null, adresseAttendue: workerCell?.detail || null, domicileObserve: workerHome?.person.raw || null, valeur: workerCellText || "vide" },
-              `Home ${home.person.raw} expects ${homeCell.label} (${worker.person.raw}); ${worker.person.raw}'s planning lists ${workerCellText || "empty"}.`));
-          }
-        }
-      }
-
-    }
-    // C2 : parcours inverse de C1, signaler les crenaux present dans le planing d'un intervennant mais vide dasn le planning du domicile ou deja pris par un autre intervenant pour le domicile.
-    for (const worker of workers) for (let day = 0; day < JOURS.length; day += 1) for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
-      const workerText = getCell(worker, day, slot);
-      const workerCell = parseCell(workerText);
-      if (!workerCell || normalizeName(workerCell.label) === "indisponible") continue;
-      const home = byHome.get(normalizeName(workerCell.label));
-      if (!home) {
-        if (selected(null, worker)) {
-          const key = [week, day, slot, worker.person.normalized, normalizeName(workerCell.label)].join("|");
-          if (!seenNonVerifiable.has(key)) {
-            seenNonVerifiable.add(key);
-            nonVerifiables.push({ week, jour: JOURS[day], slotIndex: slot, debut: formatTime(slot), fin: formatTime(slot + 1),
-              personne: workerCell.label, adresse: workerCell.detail, intervenant: worker.person.raw,
-              source: "intervenant", message: `Home ${workerCell.label} is listed but no valid home planning is loaded.` });
-          }
-        }
-        continue;
-      }
-      if (!selected(home, worker)) continue;
-      const homeText = getCell(home, day, slot);
-      const homeCell = parseCell(homeText);
-      const agrees = homeCell && normalizeName(homeCell.detail) === worker.person.normalized;
-      if (!agrees) {
-        addConflict(conflicts, seen, makeSlotConflict("C2", week, day, slot,
-          [worker.person.raw, home.person.raw],
-          { domicile: home.person.raw, adresse: home.person.address, intervenantObserve: homeCell?.detail || null, valeur: homeText || "vide" },
-          { intervenant: worker.person.raw, domicileAttendu: home.person.raw, adresseAttendue: workerCell.detail, valeur: workerText },
-          `Worker ${worker.person.raw} lists ${home.person.raw}; the planning for ${home.person.raw} lists ${homeText || "empty"}.`));
-      }
-    }
+    detectC4ForWeek(week, weekPlannings, filterNormalized, conflicts, seen);
+    detectC3ForWeek(week, homes, byWorker, selected, conflicts, seen);
+    detectC1ForWeek(week, homes, byWorker, byHome, selected, conflicts, seen, nonVerifiables, seenNonVerifiable);
+    detectC2ForWeek(week, workers, byHome, selected, conflicts, seen, nonVerifiables, seenNonVerifiable);
   }
 
   conflicts.sort((a, b) => a.week - b.week || (a.slotIndex ?? -1) - (b.slotIndex ?? -1) || a.type.localeCompare(b.type));
