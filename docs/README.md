@@ -1,15 +1,18 @@
 # Documentation Adom
 
-Documentation technique et utilisateur du projet Adom (GL02 A26, sujet A).
+Documentation technique et utilisateur du projet Adom (GL02 A26, sujet A) — **version 1.0.0**, maintenue par l'équipe **WhiteRock** (à partir du code initial du groupe Hadès), sous **licence MIT**.
 
 ## 1. Présentation
 
-Adom est un outil en ligne de commande écrit en JavaScript (Node.js) qui traite les
+Adom est un outil en ligne de commande écrit en JavaScript (Node.js >= 18) qui traite les
 plannings d'intervention produits par PlanInfo. L'interface utilise Caporal.js
 (`@caporal/core`).
 
-Cette documentation couvre **EF1 : lecture et validation**, **EF2 : consultation**,
-**EF3 : détection des conflits**, **EF6 : export iCalendar** et **EF7 : import iCalendar**.
+Cette documentation couvre l'ensemble des exigences **EF1 à EF7** :
+**EF1** (validation PLA), **EF2** (consultation), **EF3** (détection des conflits),
+**EF4 / EF5** (visualisations SVG), **EF6** (export iCalendar) et **EF7** (import iCalendar).
+
+Des guides rapides sont également disponibles sur le **Wiki GitHub** (`Guide-utilisateur` et `Guide-developpeur`).
 
 ## 2. Installation et lancement
 
@@ -324,14 +327,14 @@ ainsi que les créneaux qui ne peuvent pas être vérifiés.
 
 ```bash
 adom conflicts <paths...> [--week <week> | [--from <week>] [--to <week>]]
-             [--client <name> | --worker <name>] [--sortie <file>]
+             [--client <name> | --worker <name>] [--output <file>]
 ```
 
 - `<paths...>` : un ou plusieurs fichiers PLA ou dossiers parcourus récursivement.
 - `--week` sélectionne une semaine précise et ne peut pas être combiné avec `--from`
   ou `--to`. Sans `--week`, la plage va par défaut de la semaine 1 à 52.
 - `--client` ou `--worker` filtre le rapport sur une personne.
-- Sans `--sortie`, le rapport est affiché dans le terminal. Avec `--sortie`, il est écrit
+- Sans `--output` (alias `--sortie`), le rapport est affiché dans le terminal. Avec `--output`, il est écrit
   dans le fichier indiqué (les dossiers parents sont créés si nécessaire).
 - Un échec d'écriture, notamment si le fichier de sortie n'est pas accessible en écriture,
   est affiché comme erreur et donne le code de retour `1`.
@@ -340,7 +343,7 @@ Exemples :
 
 ```bash
 npm start -- conflicts data_SujetA --week 20
-npm start -- conflicts data_SujetA --from 1 --to 52 --sortie rapports/conflits.txt
+npm start -- conflicts data_SujetA --from 1 --to 52 --output rapports/conflits.txt
 ```
 
 Les cellules `Indisponible (...)` d'un planning d'intervenant représentent une
@@ -354,7 +357,7 @@ inverse C2 et ne créent pas de créneau non vérifiable de domicile.
 Génère un histogramme SVG du nombre d'interventions par semaine.
 
 ```bash
-adom graphsem <arg1> <arg2> [--dir <dossier>] [--client <nom> | --worker <nom>] [--from <semaine>] [--to <semaine>] [--out <fichier.svg>] [--force] [--strict]
+adom graphsem <arg1> <arg2> [--dir <dossier>] [--client <nom> | --worker <nom>] [--from <semaine>] [--to <semaine>] [--output <fichier.svg>] [--force] [--strict]
 ```
 
 - `<arg1>` : `domicile`, `intervenant` ou `ensemble`.
@@ -362,13 +365,13 @@ adom graphsem <arg1> <arg2> [--dir <dossier>] [--client <nom> | --worker <nom>] 
 - `--dir` : dossier des plannings (défaut `.`).
 - `--client` / `--worker` : nom cible selon `arg1`.
 - `--from` / `--to` : plage de semaines (défaut `1` à `52`).
-- `--out` : fichier SVG de sortie (défaut `weekly_interventions.svg`).
+- `--output` (alias `--out`) : fichier SVG de sortie (défaut `weekly_interventions.svg`).
 - `--force` : autorise l'écrasement.
 
 Exemple :
 
 ```bash
-node src/cli.js graphsem intervenant NULL --worker "C. Gross" --dir data_SujetA --out weekly_gross.svg --force
+node src/cli.js graphsem intervenant NULL --worker "C. Gross" --dir data_SujetA --output weekly_gross.svg --force
 ```
 
 ### `graphdist` (EF5)
@@ -376,18 +379,18 @@ node src/cli.js graphsem intervenant NULL --worker "C. Gross" --dir data_SujetA 
 Génère un histogramme SVG du nombre d'intervenants distincts par jour pour un domicile sur une semaine.
 
 ```bash
-adom graphdist <client> <week> [--dir <dossier>] [--out <fichier.svg>] [--force] [--strict]
+adom graphdist <client> <week> [--dir <dossier>] [--output <fichier.svg>] [--force] [--strict]
 ```
 
 - `<client>` : nom du bénéficiaire (ex. `"M. Alberti"`).
 - `<week>` : semaine ISO (`1..53`).
 - `--dir` : dossier des plannings (défaut `.`).
-- `--out` : fichier SVG de sortie (défaut `daily_workers.svg`).
+- `--output` (alias `--out`) : fichier SVG de sortie (défaut `daily_workers.svg`).
 
 Exemple :
 
 ```bash
-node src/cli.js graphdist "M. Alberti" 20 --dir data_SujetA --out daily_alberti_s20.svg --force
+node src/cli.js graphdist "M. Alberti" 20 --dir data_SujetA --output daily_alberti_s20.svg --force
 ```
 
 ### Sorties et codes retour
