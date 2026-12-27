@@ -93,7 +93,7 @@ function formatConflict(conflict) {
 program
   .name("adom")
   .bin("adom")
-  .description("Traitement des plannings d'intervention de l'association Adom (Tiloint)")
+  .description("Processing intervention schedules for the Adom association (Tiloint)")
   .version(pkg.version)
   .command("validate", "Load and validate PLA planning files (EF1)")
   .argument("<paths...>", "PLA files or directories (scanned recursively)")
@@ -484,14 +484,14 @@ Options:
 
     if (!["domicile", "intervenant", "ensemble"].includes(arg1)) {
       console.error(
-        "Erreur sur arg1 : argument impossible, vous devez taper domicile, intervenant ou ensemble",
+        "Error on arg1: invalid argument, expected domicile, intervenant, or ensemble",
       );
       process.exitCode = 1;
       return;
     }
 
     if (!["NULL", "OUI"].includes(arg2)) {
-      console.error("Erreur sur arg2 : argument impossible vous devez taper NULL ou OUI");
+      console.error("Error on arg2: invalid argument, expected NULL or OUI");
       process.exitCode = 1;
       return;
     }
@@ -554,8 +554,8 @@ Options:
 
     const title =
       targetType === "all"
-        ? "Interventions par semaine – Ensemble des intervenants"
-        : `Interventions par semaine – ${targetName}`;
+        ? "Weekly interventions – All workers"
+        : `Weekly interventions – ${targetName}`;
 
     const svg = await buildWeeklyChartSvg({
       title,
@@ -613,13 +613,13 @@ Options:
     const week = Number(rawWeek);
 
     if (!/^\d+$/.test(rawWeek) || !Number.isInteger(week) || week < 1 || week > MAX_WEEK) {
-      console.error("semaine incorrect");
+      console.error("Invalid week");
       process.exitCode = 1;
       return;
     }
 
     if (!client) {
-      console.error("domicile incorrect");
+      console.error("Invalid client/home");
       process.exitCode = 1;
       return;
     }
@@ -643,15 +643,15 @@ Options:
 
     if (!res.ok) {
       if (res.kind === "client") {
-        console.error("domicile incorrect");
+        console.error("Invalid client/home");
       } else {
-        console.error("Le graphique n'est pas possible car il manque une data : erreur");
+        console.error("Unable to generate chart: missing data");
       }
       process.exitCode = 1;
       return;
     }
 
-    const title = `Intervenants distincts par jour – ${client} (S${week})`;
+    const title = `Distinct workers per day – ${client} (W${week})`;
     const svg = await buildDailyChartSvg({ title, stats: res.stats });
 
     const force = Boolean(options.force);
