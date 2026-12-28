@@ -236,6 +236,55 @@ test("computeDailyWorkers signale un conflit C4 si plusieurs fichiers couvrent l
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("computeWeeklyInterventions valide la plage de semaines et ignore les fichiers invalides EF1", () => {
+  const invalidRange = computeWeeklyInterventions([DATA_DIR], {
+    targetType: "all",
+    fromWeek: 30,
+    toWeek: 10,
+  });
+  assert.equal(invalidRange.ok, false);
+  assert.match(invalidRange.error, /Invalid week range/i);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "adom-graph-invalid-"));
+  const corrupted = [
+    "### M. Casse -- 1, rue de la Gare, 99117 Tiloint",
+    "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche",
+    "Infirmière (C. Gross);vide;vide;vide;vide;vide;vide;",
+  ].join("\r\n") + "\r\n";
+  fs.writeFileSync(path.join(dir, "S10_Dom_Casse.pla"), corrupted, "utf8");
+
+  const res = computeWeeklyInterventions([dir], {
+    targetType: "client",
+    targetName: "M. Casse",
+    fromWeek: 10,
+    toWeek: 10,
+  });
+  assert.equal(res.ok, false);
+  assert.ok(res.anomalies.some((a) => a.severity === "error"));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test(
+  "computeWeeklyInterventions en mode strict exclut S20_Int_Gross.pla (avertissement 8h)",
+  { skip: !HAS_DATASET ? "jeu de données data_SujetA absent" : false },
+  () => {
+    const res = computeWeeklyInterventions([DATA_DIR], {
+      targetType: "worker",
+      targetName: "C. Gross",
+      fromWeek: 19,
+      toWeek: 21,
+      strict: true,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.byWeek[19], 4);
+    assert.equal(res.byWeek[20], undefined);
+    assert.equal(res.byWeek[21], 8);
+    assert.deepEqual(res.missingWeeks, [20]);
+  },
+);
+
 // ----------------------------------------------------------------------------
 // 3. Génération SVG et écriture sécurisée
 // ----------------------------------------------------------------------------
