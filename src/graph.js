@@ -348,59 +348,140 @@ function computeWeeklyInterventions(inputPaths, options) {
 
 /**
  * Calcule le nombre d'intervenants distincts par jour (EF5) pour un domicile
- * et une semaine donnée. Si plusieurs fichiers couvrent ce client et cette
- * semaine, leurs cellules non vides sont fusionnées pour chaque créneau/jour.
+ * et une semaine donnée, avec une gestion d'erreur alignée sur EF2 (liste des
+ * clients/périodes connus et signalement d'un conflit C4 si plusieurs fichiers
+ * couvrent la même semaine).
  * @param {string[]} inputPaths
  * @param {{client: string, week: number, strict?: boolean}} options
  */
 function computeDailyWorkers(inputPaths, options) {
+  const week = options?.week;
+  if (!Number.isInteger(week) || week < DEFAULT_FROM_WEEK || week > MAX_WEEK) {
+    return {
+      ok: false,
+      kind: "week",
+      code: "INVALID_WEEK",
+      error: `Week must be an integer between ${DEFAULT_FROM_WEEK} and ${MAX_WEEK}.`,
+      details: { week },
+      anomalies: [],
+      stats: [],
+    };
+  }
+
   const report = validatePaths(inputPaths, { strict: options.strict });
   const anomalies = [...report.anomalies];
 
   if (report.files.length === 0 && anomalies.some((a) => a.severity === "error")) {
-    return { ok: false, kind: "io", error: "cannot read input path", anomalies, stats: [] };
+    return {
+      ok: false,
+      kind: "io",
+      code: "IO_ERROR",
+      error: "cannot read input path",
+      anomalies,
+      stats: [],
+    };
   }
 
-  const normalizedClient = normalizeName(options.client);
-  let clientExists = false;
-  const matchingResolved = [];
+  const normalizedClient = normalizeName(options.client ?? "");
+  const knownClientsMap = new Map();
+  const knownWorkersSet = new Set();
+  const clientPlannings = [];
 
   for (const item of report.files) {
     const resolved = resolvePlanning(item.path, item.planning);
-    if (resolved.type !== "home" || !resolved.period) {
+    if (!resolved.type || !resolved.period || !resolved.person?.normalized) {
       continue;
     }
-    if (resolved.person?.normalized === normalizedClient) {
-      clientExists = true;
-      if (options.week >= resolved.period.firstWeek && options.week <= resolved.period.lastWeek) {
-        matchingResolved.push(resolved);
+
+    if (resolved.type === "worker") {
+      knownWorkersSet.add(resolved.person.normalized);
+      continue;
+    }
+
+    if (resolved.type === "home") {
+      if (!knownClientsMap.has(resolved.person.normalized)) {
+        knownClientsMap.set(resolved.person.normalized, resolved.person.raw);
+      }
+      if (normalizedClient && resolved.person.normalized === normalizedClient) {
+        clientPlannings.push({
+          path: item.path,
+          fileName: path.basename(item.path),
+          resolved,
+        });
       }
     }
   }
 
-  if (!clientExists) {
-    return { ok: false, kind: "client", error: "unknown client", anomalies, stats: [] };
-  }
-  if (matchingResolved.length === 0) {
-    return { ok: false, kind: "week", error: "week not covered for this client", anomalies, stats: [] };
+  if (clientPlannings.length === 0) {
+    const knownClients = Array.from(knownClientsMap.values()).sort((a, b) =>
+      a.localeCompare(b, "en"),
+    );
+    const knownList = knownClients.length > 0 ? knownClients.join(", ") : "none";
+
+    if (normalizedClient && knownWorkersSet.has(normalizedClient)) {
+      return {
+        ok: false,
+        kind: "client",
+        code: "WRONG_TYPE",
+        error: `Unknown client: ${options.client} (this person is a worker). Known clients: ${knownList}.`,
+        details: { client: options.client, actualType: "worker", knownClients },
+        anomalies,
+        stats: [],
+      };
+    }
+
+    return {
+      ok: false,
+      kind: "client",
+      code: "UNKNOWN_CLIENT",
+      error: `Unknown client: ${options.client}. Known clients: ${knownList}.`,
+      details: { client: options.client, knownClients },
+      anomalies,
+      stats: [],
+    };
   }
 
-  const mergedSlots = Array.from({ length: SLOT_COUNT }, () => new Array(DAY_COUNT).fill("vide"));
-  for (const resolved of matchingResolved) {
-    for (let s = 0; s < SLOT_COUNT; s += 1) {
-      for (let d = 0; d < DAY_COUNT; d += 1) {
-        const cell = String(resolved.slots?.[s]?.[d] ?? "").trim();
-        if (cell && cell.toLowerCase() !== "vide") {
-          mergedSlots[s][d] = cell;
-        }
-      }
-    }
+  const matching = clientPlannings.filter(
+    ({ resolved }) => week >= resolved.period.firstWeek && week <= resolved.period.lastWeek,
+  );
+
+  if (matching.length === 0) {
+    const periods = clientPlannings.map(({ fileName, resolved }) => ({
+      fileName,
+      firstWeek: resolved.period.firstWeek,
+      lastWeek: resolved.period.lastWeek,
+    }));
+    const formatted = periods.map(({ fileName, firstWeek, lastWeek }) =>
+      `${fileName} (S${firstWeek}${lastWeek === firstWeek ? "" : `_${lastWeek}`})`,
+    );
+    return {
+      ok: false,
+      kind: "week",
+      code: "NO_PERIOD",
+      error: `No planning period covers week ${week} for ${options.client}. Available periods: ${formatted.join(", ")}.`,
+      details: { week, periods },
+      anomalies,
+      stats: [],
+    };
+  }
+
+  if (matching.length > 1) {
+    const files = matching.map((entry) => entry.path);
+    return {
+      ok: false,
+      kind: "conflict",
+      code: "MULTIPLE_FILES",
+      error: `Multiple files cover week ${week} for ${options.client}: ${files.join(", ")} (C4 conflict).`,
+      details: { week, files },
+      anomalies,
+      stats: [],
+    };
   }
 
   return {
     ok: true,
     anomalies,
-    stats: countDistinctWorkersByDay(mergedSlots),
+    stats: countDistinctWorkersByDay(matching[0].resolved.slots),
   };
 }
 
