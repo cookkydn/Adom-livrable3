@@ -172,25 +172,118 @@ test(
   },
 );
 
-test("computeDailyWorkers signale un client inconnu ou une semaine non couverte", () => {
+test("computeDailyWorkers signale un client inconnu ou une semaine non couverte (alignement EF2)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "adom-graph-"));
-  const content = [
+  const homeContent = [
     "### M. Test -- 1, rue de la Gare, 99117 Tiloint",
     "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche",
     ...Array.from({ length: 48 }, () => "vide;vide;vide;vide;vide;vide;vide;"),
   ].join("\r\n") + "\r\n";
-  fs.writeFileSync(path.join(dir, "S10_Dom_Test.pla"), content, "utf8");
+  const workerContent = [
+    "### C. Gross -- Infirmière",
+    "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche",
+    ...Array.from({ length: 48 }, () => "vide;vide;vide;vide;vide;vide;vide;"),
+  ].join("\r\n") + "\r\n";
+  fs.writeFileSync(path.join(dir, "S10_Dom_Test.pla"), homeContent, "utf8");
+  fs.writeFileSync(path.join(dir, "S10_Int_Gross.pla"), workerContent, "utf8");
+
+  const badWeek = computeDailyWorkers([dir], { client: "M. Test", week: 60 });
+  assert.equal(badWeek.ok, false);
+  assert.equal(badWeek.kind, "week");
+  assert.equal(badWeek.code, "INVALID_WEEK");
+  assert.match(badWeek.error, /between 1 and 53/i);
 
   const unknown = computeDailyWorkers([dir], { client: "M. Inconnu", week: 10 });
   assert.equal(unknown.ok, false);
   assert.equal(unknown.kind, "client");
+  assert.equal(unknown.code, "UNKNOWN_CLIENT");
+  assert.match(unknown.error, /Known clients: M\.? Test/);
+  assert.deepEqual(unknown.details.knownClients, ["M Test"]);
+
+  const wrongType = computeDailyWorkers([dir], { client: "C. Gross", week: 10 });
+  assert.equal(wrongType.ok, false);
+  assert.equal(wrongType.kind, "client");
+  assert.equal(wrongType.code, "WRONG_TYPE");
+  assert.match(wrongType.error, /worker/i);
+  assert.match(wrongType.error, /Known clients: M\.? Test/);
 
   const uncovered = computeDailyWorkers([dir], { client: "M. Test", week: 20 });
   assert.equal(uncovered.ok, false);
   assert.equal(uncovered.kind, "week");
+  assert.equal(uncovered.code, "NO_PERIOD");
+  assert.match(uncovered.error, /Available periods: S10_Dom_Test\.pla \(S10\)/);
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("computeDailyWorkers signale un conflit C4 si plusieurs fichiers couvrent la même semaine", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "adom-graph-c4-"));
+  const homeContent = [
+    "### M. Test -- 1, rue de la Gare, 99117 Tiloint",
+    "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche",
+    ...Array.from({ length: 48 }, () => "vide;vide;vide;vide;vide;vide;vide;"),
+  ].join("\r\n") + "\r\n";
+  fs.writeFileSync(path.join(dir, "S10_Dom_Test.pla"), homeContent, "utf8");
+  fs.writeFileSync(path.join(dir, "S8_12_Dom_Test.pla"), homeContent, "utf8");
+
+  const conflict = computeDailyWorkers([dir], { client: "M. Test", week: 10 });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.kind, "conflict");
+  assert.equal(conflict.code, "MULTIPLE_FILES");
+  assert.match(conflict.error, /C4 conflict/);
+  assert.equal(conflict.details.files.length, 2);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("computeWeeklyInterventions valide la plage de semaines et ignore les fichiers invalides EF1", () => {
+  const invalidRange = computeWeeklyInterventions([DATA_DIR], {
+    targetType: "all",
+    fromWeek: 30,
+    toWeek: 10,
+  });
+  assert.equal(invalidRange.ok, false);
+  assert.match(invalidRange.error, /Invalid week range/i);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "adom-graph-invalid-"));
+  const corrupted = [
+    "### M. Casse -- 1, rue de la Gare, 99117 Tiloint",
+    "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche",
+    "Infirmière (C. Gross);vide;vide;vide;vide;vide;vide;",
+  ].join("\r\n") + "\r\n";
+  fs.writeFileSync(path.join(dir, "S10_Dom_Casse.pla"), corrupted, "utf8");
+
+  const res = computeWeeklyInterventions([dir], {
+    targetType: "client",
+    targetName: "M. Casse",
+    fromWeek: 10,
+    toWeek: 10,
+  });
+  assert.equal(res.ok, false);
+  assert.ok(res.anomalies.some((a) => a.severity === "error"));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test(
+  "computeWeeklyInterventions en mode strict exclut S20_Int_Gross.pla (avertissement 8h)",
+  { skip: !HAS_DATASET ? "jeu de données data_SujetA absent" : false },
+  () => {
+    const res = computeWeeklyInterventions([DATA_DIR], {
+      targetType: "worker",
+      targetName: "C. Gross",
+      fromWeek: 19,
+      toWeek: 21,
+      strict: true,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.byWeek[19], 4);
+    assert.equal(res.byWeek[20], undefined);
+    assert.equal(res.byWeek[21], 8);
+    assert.deepEqual(res.missingWeeks, [20]);
+  },
+);
 
 // ----------------------------------------------------------------------------
 // 3. Génération SVG et écriture sécurisée

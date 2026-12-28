@@ -2,14 +2,14 @@
 
 // ============================================================================
 // Cœur métier des fonctionnalités EF4 et EF5 : génération de graphiques SVG
-// (Vega-Lite) à partir de plannings PLA validés.
+// (Vega-Lite) à partir de plannings PLA validés par EF1 (src/pla.js).
 //
 // Ce module ne modifie jamais les fichiers source et reste indépendant de la
-// CLI pour pouvoir être réutilisé par d'autres interfaces.
+// CLI pour pouvoir être réutilisé par d'autres interfaces (ENF1).
 //
 // Convention du projet :
 //   - commentaires en français ;
-//   - messages d'anomalie en anglais (ENF5).
+//   - messages d'anomalie et d'erreur en anglais (ENF5).
 // ============================================================================
 
 const fs = require("node:fs");
@@ -21,15 +21,13 @@ const { groupInterventions } = require("./ical");
 // 1. Constantes des graphiques, des plannings et des semaines
 // ----------------------------------------------------------------------------
 
-const DAY_COUNT = 7;
 const SLOT_COUNT = 48;
 const DAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 const DEFAULT_FROM_WEEK = 1;
 const DEFAULT_TO_WEEK = 52;
 const MAX_WEEK = 53;
 const UNAVAILABLE_RE = /^indisponible\b/i;
-const PLA_NAME_RE = /^S(\d{1,2})(?:_(\d{1,2}))?_(Dom|Int)_(.+)\.pla$/i;
-const HEADER_RE = /^###\s*(.+?)\s*--\s*(.+)$/;
+const OVERLAP_ANOMALY_RE = /^overlapping periods for /;
 
 // ----------------------------------------------------------------------------
 // 2. Rendu Vega-Lite vers SVG
@@ -68,137 +66,120 @@ async function renderSvg(vlSpec) {
   return svg;
 }
 
-// ----------------------------------------------------------------------------
-// 3. Lecture de secours et résolution des plannings (EF4 et EF5)
-// ----------------------------------------------------------------------------
-
 /**
- * Découpe un texte PLA en lignes non vides finales en tolérant LF et CRLF,
- * tout en retirant un éventuel BOM UTF-8.
- * @param {string} filePath
- * @returns {string[]|null}
+ * Construit une spécification Vega-Lite d'histogramme commune à EF4 et EF5.
+ * @param {{title: string, values: Object[], width: number, color: string, x: Object, y: Object}} params
+ * @returns {Object}
  */
-function readPlaLines(filePath) {
-  let raw;
-  try {
-    raw = fs.readFileSync(filePath, "utf8");
-  } catch {
-    return null;
-  }
-
-  if (raw.charCodeAt(0) === 0xfeff) {
-    raw = raw.slice(1);
-  }
-
-  const parts = raw.split(/\r?\n/);
-  return parts.filter((line, idx) => !(idx === parts.length - 1 && line === ""));
-}
-
-/**
- * Lit les 48 lignes de créneaux (7 jours) d'un fichier PLA.
- * @param {string} filePath
- * @returns {string[][]|null}
- */
-function readSlotsFallback(filePath) {
-  const lines = readPlaLines(filePath);
-  if (!lines || lines.length < 1 + SLOT_COUNT) {
-    return null;
-  }
-
-  const slots = [];
-  for (let i = 0; i < SLOT_COUNT; i += 1) {
-    const cells = (lines[2 + i] ?? "").split(";");
-    const row = [];
-    for (let d = 0; d < DAY_COUNT; d += 1) {
-      row.push((cells[d] ?? "vide").trim());
-    }
-    slots.push(row);
-  }
-  return slots;
-}
-
-/**
- * Analyse un fichier PLA directement sur le disque en secours lorsque pla.js
- * a rejeté le nom de fichier, les fins de ligne ou une cellule.
- * @param {string} filePath
- * @returns {{type: "home"|"worker"|null, period: {firstWeek: number, lastWeek: number}|null, person: {raw: string, normalized: string}|null, slots: string[][]|null}}
- */
-function readPlaFallback(filePath) {
-  const lines = readPlaLines(filePath);
-  if (!lines) {
-    return { type: null, period: null, person: null, slots: null };
-  }
-
-  const base = path.basename(filePath);
-  const nameMatch = PLA_NAME_RE.exec(base);
-  let type = null;
-  let period = null;
-  if (nameMatch) {
-    type = nameMatch[3].toLowerCase() === "dom" ? "home" : "worker";
-    const firstWeek = Number(nameMatch[1]);
-    const lastWeek = nameMatch[2] ? Number(nameMatch[2]) : firstWeek;
-    if (
-      Number.isInteger(firstWeek) &&
-      Number.isInteger(lastWeek) &&
-      firstWeek >= 1 &&
-      lastWeek <= MAX_WEEK &&
-      firstWeek <= lastWeek
-    ) {
-      period = { firstWeek, lastWeek };
-    }
-  }
-
-  let person = null;
-  const headerMatch = HEADER_RE.exec((lines[0] ?? "").trim());
-  if (headerMatch) {
-    const rawName = headerMatch[1].trim();
-    person = { raw: rawName, normalized: normalizeName(rawName) };
-  }
-
-  const slots = readSlotsFallback(filePath);
-  return { type, period, person, slots };
-}
-
-/**
- * Retourne une grille 48 x 7 exploitable en fusionnant planning.slots et
- * la lecture de secours afin de ne perdre aucune cellule renseignée.
- * @param {string} filePath
- * @param {Object} planning
- * @returns {string[][]}
- */
-function resolveSlots(filePath, planning) {
-  const fallback = readSlotsFallback(filePath);
-  return Array.from({ length: SLOT_COUNT }, (_, s) => {
-    const row = Array.isArray(planning?.slots?.[s]) ? planning.slots[s] : [];
-    return Array.from({ length: DAY_COUNT }, (_, d) => {
-      const pCell = String(row[d] ?? "").trim();
-      const fCell = String(fallback?.[s]?.[d] ?? "").trim();
-      if (pCell && pCell.toLowerCase() !== "vide") {
-        return pCell;
-      }
-      if (fCell && fCell.toLowerCase() !== "vide") {
-        return fCell;
-      }
-      return pCell || fCell || "vide";
-    });
-  });
-}
-
-/**
- * Retourne les métadonnées et la grille 48 x 7 d'un fichier PLA.
- * @param {string} filePath
- * @param {Object} planning
- * @returns {{type: "home"|"worker"|null, period: {firstWeek: number, lastWeek: number}|null, person: {raw: string, normalized: string}|null, slots: string[][]}}
- */
-function resolvePlanning(filePath, planning) {
-  const fb = readPlaFallback(filePath);
+function buildBarChartSpec({ title, values, width, color, x, y }) {
   return {
-    type: planning?.type ?? fb.type,
-    period: planning?.period ?? fb.period,
-    person: planning?.person ?? fb.person,
-    slots: resolveSlots(filePath, planning),
+    $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+    width,
+    height: 380,
+    background: "#ffffff",
+    title: { text: title, fontSize: 16, anchor: "middle" },
+    data: { values },
+    mark: { type: "bar", color },
+    encoding: { x, y },
   };
 }
+
+// ----------------------------------------------------------------------------
+// 3. Validation des paramètres et chargement EF1 partagés (EF4 et EF5)
+// ----------------------------------------------------------------------------
+
+/**
+ * Vérifie qu'un numéro de semaine ISO est un entier compris entre 1 et 53.
+ * @param {unknown} week
+ * @returns {boolean}
+ */
+function isValidWeek(week) {
+  return Number.isInteger(week) && week >= DEFAULT_FROM_WEEK && week <= MAX_WEEK;
+}
+
+/**
+ * Valide une plage de semaines ISO (1 <= fromWeek <= toWeek <= 53).
+ * @param {unknown} fromWeek
+ * @param {unknown} toWeek
+ * @returns {{ok: true}|{ok: false, error: string}}
+ */
+function validateWeekRange(fromWeek, toWeek) {
+  if (!isValidWeek(fromWeek) || !isValidWeek(toWeek) || fromWeek > toWeek) {
+    return {
+      ok: false,
+      error: `Invalid week range: expected ${DEFAULT_FROM_WEEK} <= from <= to <= ${MAX_WEEK}.`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Formate une période de semaines pour les messages d'erreur (ex. "S1_19" ou "S20").
+ * @param {{firstWeek: number, lastWeek: number}} period
+ * @returns {string}
+ */
+function formatPeriodLabel(period) {
+  return period.firstWeek === period.lastWeek
+    ? `S${period.firstWeek}`
+    : `S${period.firstWeek}_${period.lastWeek}`;
+}
+
+/**
+ * Charge uniquement les plannings validés par EF1 (src/pla.js).
+ * Les anomalies de recouvrement inter-fichiers (C4) sont distinguées des erreurs
+ * de syntaxe/strict afin que EF5 puisse les signaler explicitement.
+ * @param {string[]} inputPaths
+ * @param {{strict?: boolean}} [options]
+ * @returns {{ok: boolean, error?: string, anomalies: Array<Object>, plannings: Array<{path: string, fileName: string, planning: Object}>}}
+ */
+function loadValidatedPlannings(inputPaths, options = {}) {
+  const report = validatePaths(inputPaths, { strict: Boolean(options.strict) });
+  const anomalies = [...report.anomalies];
+
+  if (report.files.length === 0 && anomalies.some((a) => a.severity === "error")) {
+    return {
+      ok: false,
+      error: "cannot read input path",
+      anomalies,
+      plannings: [],
+    };
+  }
+
+  const overlapCounts = new Map();
+  for (const anomaly of anomalies) {
+    if (anomaly.severity === "error" && OVERLAP_ANOMALY_RE.test(anomaly.message)) {
+      overlapCounts.set(anomaly.file, (overlapCounts.get(anomaly.file) ?? 0) + 1);
+    }
+  }
+
+  const plannings = [];
+  for (const item of report.files) {
+    const syntaxErrors = Math.max(0, item.errors - (overlapCounts.get(item.path) ?? 0));
+    const planning = item.planning;
+    if (
+      syntaxErrors > 0 ||
+      !planning ||
+      !planning.type ||
+      !planning.period ||
+      !planning.person?.normalized ||
+      !Array.isArray(planning.slots)
+    ) {
+      continue;
+    }
+
+    plannings.push({
+      path: item.path,
+      fileName: planning.source?.fileName ?? path.basename(item.path),
+      planning,
+    });
+  }
+
+  return { ok: true, anomalies, plannings };
+}
+
+// ----------------------------------------------------------------------------
+// 4. Comptage des interventions et des intervenants distincts
+// ----------------------------------------------------------------------------
 
 /**
  * Compte les interventions d'une grille 48 x 7 (créneaux consécutifs
@@ -253,26 +234,55 @@ function countDistinctWorkersByDay(slots) {
 }
 
 // ----------------------------------------------------------------------------
-// 4. Agrégation des données par semaine (EF4) et par jour (EF5)
+// 5. Agrégation des données par semaine (EF4) et par jour (EF5)
 // ----------------------------------------------------------------------------
 
 /**
+ * Vérifie si un planning validé correspond à la cible demandée par EF4.
+ * @param {Object} planning
+ * @param {"client"|"worker"|"all"} targetType
+ * @param {string} normalizedTarget
+ * @returns {boolean}
+ */
+function matchesWeeklyTarget(planning, targetType, normalizedTarget) {
+  const personNorm = planning.person.normalized;
+  if (targetType === "client") {
+    return planning.type === "home" && personNorm === normalizedTarget;
+  }
+  if (targetType === "worker") {
+    return planning.type === "worker" && personNorm === normalizedTarget;
+  }
+  return targetType === "all" && planning.type === "worker";
+}
+
+/**
  * Calcule le nombre d'interventions par semaine (EF4) à partir des plannings
- * lus par validatePaths(). Les semaines non couvertes ne sont pas mises à 0.
+ * validés par EF1. Les semaines non couvertes ne sont pas mises à 0.
  * @param {string[]} inputPaths
  * @param {{targetType: "client"|"worker"|"all", targetName?: string, fromWeek?: number, toWeek?: number, strict?: boolean}} options
  */
 function computeWeeklyInterventions(inputPaths, options) {
-  const fromWeek = options.fromWeek ?? DEFAULT_FROM_WEEK;
-  const toWeek = options.toWeek ?? DEFAULT_TO_WEEK;
-  const report = validatePaths(inputPaths, { strict: options.strict });
-  const anomalies = [...report.anomalies];
-
-  if (report.files.length === 0 && anomalies.some((a) => a.severity === "error")) {
+  const fromWeek = options?.fromWeek ?? DEFAULT_FROM_WEEK;
+  const toWeek = options?.toWeek ?? DEFAULT_TO_WEEK;
+  const rangeCheck = validateWeekRange(fromWeek, toWeek);
+  if (!rangeCheck.ok) {
     return {
       ok: false,
-      error: "cannot read input path",
-      anomalies,
+      error: rangeCheck.error,
+      anomalies: [],
+      byWeek: {},
+      total: 0,
+      missingWeeks: [],
+      matchedWorkers: [],
+    };
+  }
+
+  const loaded = loadValidatedPlannings(inputPaths, { strict: options?.strict });
+  if (!loaded.ok) {
+    return {
+      ok: false,
+      error: loaded.error,
+      anomalies: loaded.anomalies,
       byWeek: {},
       total: 0,
       missingWeeks: [],
@@ -285,30 +295,19 @@ function computeWeeklyInterventions(inputPaths, options) {
   const matchedWorkers = new Set();
   let matchedPlannings = 0;
 
-  for (const item of report.files) {
-    const resolved = resolvePlanning(item.path, item.planning);
-    if (!resolved.type || !resolved.period) {
-      continue;
-    }
-
-    const personNorm = resolved.person?.normalized ?? "";
-    const matches =
-      (options.targetType === "client" && resolved.type === "home" && personNorm === normalizedTarget) ||
-      (options.targetType === "worker" && resolved.type === "worker" && personNorm === normalizedTarget) ||
-      (options.targetType === "all" && resolved.type === "worker");
-
-    if (!matches) {
+  for (const { planning } of loaded.plannings) {
+    if (!matchesWeeklyTarget(planning, options.targetType, normalizedTarget)) {
       continue;
     }
 
     matchedPlannings += 1;
-    if (resolved.type === "worker" && resolved.person?.raw) {
-      matchedWorkers.add(resolved.person.raw);
+    if (planning.type === "worker" && planning.person.raw) {
+      matchedWorkers.add(planning.person.raw);
     }
 
-    const weeklyCount = countMergedInterventions(resolved.slots);
-    const start = Math.max(resolved.period.firstWeek, fromWeek);
-    const end = Math.min(resolved.period.lastWeek, toWeek);
+    const weeklyCount = countMergedInterventions(planning.slots);
+    const start = Math.max(planning.period.firstWeek, fromWeek);
+    const end = Math.min(planning.period.lastWeek, toWeek);
 
     for (let week = start; week <= end; week += 1) {
       byWeek[week] = (byWeek[week] ?? 0) + weeklyCount;
@@ -320,7 +319,7 @@ function computeWeeklyInterventions(inputPaths, options) {
     return {
       ok: false,
       error: "no validated PLA planning covers the target in the requested range",
-      anomalies,
+      anomalies: loaded.anomalies,
       byWeek: {},
       total: 0,
       missingWeeks: [],
@@ -338,7 +337,7 @@ function computeWeeklyInterventions(inputPaths, options) {
   const total = coveredWeeks.reduce((sum, week) => sum + byWeek[week], 0);
   return {
     ok: true,
-    anomalies,
+    anomalies: loaded.anomalies,
     byWeek,
     total,
     missingWeeks,
@@ -348,64 +347,135 @@ function computeWeeklyInterventions(inputPaths, options) {
 
 /**
  * Calcule le nombre d'intervenants distincts par jour (EF5) pour un domicile
- * et une semaine donnée. Si plusieurs fichiers couvrent ce client et cette
- * semaine, leurs cellules non vides sont fusionnées pour chaque créneau/jour.
+ * et une semaine donnée, avec une gestion d'erreur alignée sur EF2 (liste des
+ * clients/périodes connus et signalement d'un conflit C4 si plusieurs fichiers
+ * couvrent la même semaine).
  * @param {string[]} inputPaths
  * @param {{client: string, week: number, strict?: boolean}} options
  */
 function computeDailyWorkers(inputPaths, options) {
-  const report = validatePaths(inputPaths, { strict: options.strict });
-  const anomalies = [...report.anomalies];
-
-  if (report.files.length === 0 && anomalies.some((a) => a.severity === "error")) {
-    return { ok: false, kind: "io", error: "cannot read input path", anomalies, stats: [] };
+  const week = options?.week;
+  if (!isValidWeek(week)) {
+    return {
+      ok: false,
+      kind: "week",
+      code: "INVALID_WEEK",
+      error: `Week must be an integer between ${DEFAULT_FROM_WEEK} and ${MAX_WEEK}.`,
+      details: { week },
+      anomalies: [],
+      stats: [],
+    };
   }
 
-  const normalizedClient = normalizeName(options.client);
-  let clientExists = false;
-  const matchingResolved = [];
+  const loaded = loadValidatedPlannings(inputPaths, { strict: options?.strict });
+  if (!loaded.ok) {
+    return {
+      ok: false,
+      kind: "io",
+      code: "IO_ERROR",
+      error: loaded.error,
+      anomalies: loaded.anomalies,
+      stats: [],
+    };
+  }
 
-  for (const item of report.files) {
-    const resolved = resolvePlanning(item.path, item.planning);
-    if (resolved.type !== "home" || !resolved.period) {
+  const normalizedClient = normalizeName(options.client ?? "");
+  const knownClientsMap = new Map();
+  const knownWorkersSet = new Set();
+  const clientPlannings = [];
+
+  for (const entry of loaded.plannings) {
+    const { planning } = entry;
+    if (planning.type === "worker") {
+      knownWorkersSet.add(planning.person.normalized);
       continue;
     }
-    if (resolved.person?.normalized === normalizedClient) {
-      clientExists = true;
-      if (options.week >= resolved.period.firstWeek && options.week <= resolved.period.lastWeek) {
-        matchingResolved.push(resolved);
+
+    if (planning.type === "home") {
+      if (!knownClientsMap.has(planning.person.normalized)) {
+        knownClientsMap.set(planning.person.normalized, planning.person.raw);
+      }
+      if (normalizedClient && planning.person.normalized === normalizedClient) {
+        clientPlannings.push(entry);
       }
     }
   }
 
-  if (!clientExists) {
-    return { ok: false, kind: "client", error: "unknown client", anomalies, stats: [] };
-  }
-  if (matchingResolved.length === 0) {
-    return { ok: false, kind: "week", error: "week not covered for this client", anomalies, stats: [] };
+  if (clientPlannings.length === 0) {
+    const knownClients = Array.from(knownClientsMap.values()).sort((a, b) =>
+      a.localeCompare(b, "en"),
+    );
+    const knownList = knownClients.length > 0 ? knownClients.join(", ") : "none";
+
+    if (normalizedClient && knownWorkersSet.has(normalizedClient)) {
+      return {
+        ok: false,
+        kind: "client",
+        code: "WRONG_TYPE",
+        error: `Unknown client: ${options.client} (this person is a worker). Known clients: ${knownList}.`,
+        details: { client: options.client, actualType: "worker", knownClients },
+        anomalies: loaded.anomalies,
+        stats: [],
+      };
+    }
+
+    return {
+      ok: false,
+      kind: "client",
+      code: "UNKNOWN_CLIENT",
+      error: `Unknown client: ${options.client}. Known clients: ${knownList}.`,
+      details: { client: options.client, knownClients },
+      anomalies: loaded.anomalies,
+      stats: [],
+    };
   }
 
-  const mergedSlots = Array.from({ length: SLOT_COUNT }, () => new Array(DAY_COUNT).fill("vide"));
-  for (const resolved of matchingResolved) {
-    for (let s = 0; s < SLOT_COUNT; s += 1) {
-      for (let d = 0; d < DAY_COUNT; d += 1) {
-        const cell = String(resolved.slots?.[s]?.[d] ?? "").trim();
-        if (cell && cell.toLowerCase() !== "vide") {
-          mergedSlots[s][d] = cell;
-        }
-      }
-    }
+  const matching = clientPlannings.filter(
+    ({ planning }) => week >= planning.period.firstWeek && week <= planning.period.lastWeek,
+  );
+
+  if (matching.length === 0) {
+    const periods = clientPlannings.map(({ fileName, planning }) => ({
+      fileName,
+      firstWeek: planning.period.firstWeek,
+      lastWeek: planning.period.lastWeek,
+    }));
+    const formatted = periods.map(
+      (period) => `${period.fileName} (${formatPeriodLabel(period)})`,
+    );
+    return {
+      ok: false,
+      kind: "week",
+      code: "NO_PERIOD",
+      error: `No planning period covers week ${week} for ${options.client}. Available periods: ${formatted.join(", ")}.`,
+      details: { week, periods },
+      anomalies: loaded.anomalies,
+      stats: [],
+    };
+  }
+
+  if (matching.length > 1) {
+    const files = matching.map((entry) => entry.path);
+    return {
+      ok: false,
+      kind: "conflict",
+      code: "MULTIPLE_FILES",
+      error: `Multiple files cover week ${week} for ${options.client}: ${files.join(", ")} (C4 conflict).`,
+      details: { week, files },
+      anomalies: loaded.anomalies,
+      stats: [],
+    };
   }
 
   return {
     ok: true,
-    anomalies,
-    stats: countDistinctWorkersByDay(mergedSlots),
+    anomalies: loaded.anomalies,
+    stats: countDistinctWorkersByDay(matching[0].planning.slots),
   };
 }
 
 // ----------------------------------------------------------------------------
-// 5. Construction des graphiques SVG
+// 6. Construction des graphiques SVG
 // ----------------------------------------------------------------------------
 
 /**
@@ -427,28 +497,23 @@ async function buildWeeklyChartSvg({ title, byWeek, fromWeek, toWeek, total = 0,
     }
   }
 
-  const vlSpec = {
-    $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+  const vlSpec = buildBarChartSpec({
+    title,
+    values,
     width: 820,
-    height: 380,
-    background: "#ffffff",
-    title: { text: title, fontSize: 16, anchor: "middle" },
-    data: { values },
-    mark: { type: "bar", color: "#2563eb" },
-    encoding: {
-      x: {
-        field: "semaine",
-        type: "ordinal",
-        sort: { field: "ordre", order: "ascending" },
-        title: "Semaine",
-      },
-      y: {
-        field: "interventions",
-        type: "quantitative",
-        title: "Nombre d'interventions",
-      },
+    color: "#2563eb",
+    x: {
+      field: "semaine",
+      type: "ordinal",
+      sort: { field: "ordre", order: "ascending" },
+      title: "Semaine",
     },
-  };
+    y: {
+      field: "interventions",
+      type: "quantitative",
+      title: "Nombre d'interventions",
+    },
+  });
 
   const svg = await renderSvg(vlSpec);
   if (!includeReport) {
@@ -458,8 +523,8 @@ async function buildWeeklyChartSvg({ title, byWeek, fromWeek, toWeek, total = 0,
   return [
     '<section class="rapport-activite" data-integration="OUI">',
     `  <h2>${title}</h2>`,
-    `  <p>Période : S${fromWeek} à S${toWeek} — Total des interventions : ${total}</p>`,
-    `  <figure>\n    ${svg}\n    <figcaption>Rapport d'activité — ${title}</figcaption>\n  </figure>`,
+    `  <p>Période : S${fromWeek} à S${toWeek} - Total des interventions : ${total}</p>`,
+    `  <figure>\n    ${svg}\n    <figcaption>Rapport d'activité - ${title}</figcaption>\n  </figure>`,
     "</section>",
   ].join("\n");
 }
@@ -470,45 +535,39 @@ async function buildWeeklyChartSvg({ title, byWeek, fromWeek, toWeek, total = 0,
  * @returns {Promise<string>}
  */
 async function buildDailyChartSvg({ title, stats }) {
-  const vlSpec = {
-    $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+  const vlSpec = buildBarChartSpec({
+    title,
+    values: stats,
     width: 720,
-    height: 380,
-    background: "#ffffff",
-    title: { text: title, fontSize: 16, anchor: "middle" },
-    data: { values: stats },
-    mark: { type: "bar", color: "#0d9488" },
-    encoding: {
-      x: {
-        field: "day",
-        type: "ordinal",
-        sort: DAYS,
-        title: "Jour de la semaine",
-      },
-      y: {
-        field: "count",
-        type: "quantitative",
-        axis: { tickMinStep: 1, format: "d" },
-        title: "Nombre d'intervenants",
-      },
+    color: "#0d9488",
+    x: {
+      field: "day",
+      type: "ordinal",
+      sort: DAYS,
+      title: "Jour de la semaine",
     },
-  };
+    y: {
+      field: "count",
+      type: "quantitative",
+      axis: { tickMinStep: 1, format: "d" },
+      title: "Nombre d'intervenants",
+    },
+  });
 
   return renderSvg(vlSpec);
 }
 
 // ----------------------------------------------------------------------------
-// 6. Écriture sécurisée du fichier SVG
+// 7. Écriture sécurisée du fichier SVG
 // ----------------------------------------------------------------------------
 
 /**
- * Vérifie la sortie SVG et écrit le fichier sur le disque.
+ * Contrôle le chemin cible SVG avant écriture (extension, dossier, droits, écrasement).
  * @param {string} outPath
- * @param {string} content
- * @param {{force?: boolean}} [options]
- * @returns {{ok: boolean, error?: string, usageError?: boolean}}
+ * @param {boolean} force
+ * @returns {{ok: true, resolved: string}|{ok: false, error: string, usageError?: boolean}}
  */
-function writeSvgFile(outPath, content, options = {}) {
+function validateSvgTarget(outPath, force) {
   if (path.extname(outPath).toLowerCase() !== ".svg") {
     return { ok: false, usageError: true, error: "unsupported output extension: expected .svg" };
   }
@@ -525,13 +584,28 @@ function writeSvgFile(outPath, content, options = {}) {
     return { ok: false, error: `cannot write file: ${error.message}` };
   }
 
-  const force = Boolean(options.force);
   if (fs.existsSync(resolved) && !force) {
     return { ok: false, error: `file already exists: ${resolved} (use --force to overwrite)` };
   }
 
+  return { ok: true, resolved };
+}
+
+/**
+ * Vérifie la sortie SVG et écrit le fichier sur le disque.
+ * @param {string} outPath
+ * @param {string} content
+ * @param {{force?: boolean}} [options]
+ * @returns {{ok: boolean, error?: string, usageError?: boolean}}
+ */
+function writeSvgFile(outPath, content, options = {}) {
+  const check = validateSvgTarget(outPath, Boolean(options.force));
+  if (!check.ok) {
+    return check;
+  }
+
   try {
-    fs.writeFileSync(resolved, content, "utf8");
+    fs.writeFileSync(check.resolved, content, "utf8");
     return { ok: true };
   } catch (error) {
     return { ok: false, error: `cannot write file: ${error.message}` };
@@ -539,17 +613,16 @@ function writeSvgFile(outPath, content, options = {}) {
 }
 
 // ----------------------------------------------------------------------------
-// 7. API publique
+// 8. API publique
 // ----------------------------------------------------------------------------
 
 module.exports = {
   DEFAULT_FROM_WEEK,
   DEFAULT_TO_WEEK,
   MAX_WEEK,
-  readSlotsFallback,
-  readPlaFallback,
-  resolveSlots,
-  resolvePlanning,
+  isValidWeek,
+  validateWeekRange,
+  loadValidatedPlannings,
   countMergedInterventions,
   extractWorkerFromHomeCell,
   countDistinctWorkersByDay,
