@@ -1,104 +1,145 @@
-# Adom
+# Adom (v1.0.0)
 
-Logiciel de traitement des plannings d'intervention de l'association Adom (Tiloint).
+Logiciel en ligne de commande de traitement des plannings d'intervention (format PlanInfo `.pla`) de l'association **Adom** (Tiloint), développé dans le cadre du cours **GL02 (UTT, Automne 2026 - Sujet A)**.
 
-Environnement Node.js minimal, avec [Caporal.js](https://caporal.io/) (`@caporal/core`) comme parseur de ligne de commande.
+- **Version :** `1.0.0` (maintenance et évolution à partir de la base `v0.1.0`)
+- **Licence :** **MIT** (voir [`LICENCE`](LICENCE))
+- **Auteurs :** équipe **WhiteRock** (Livrable 3) à partir du code initial de l'équipe **Hadès** (Livrable 2)
+- **Fonctionnement :** 100 % hors ligne une fois les dépendances installées (ENF7)
 
-## Prérequis
+## Prérequis et environnement
 
-- Node.js >= 18 (Node.js >= 22 recommandé pour les dépendances graphiques EF4/EF5)
-- npm
+| Composant | Version requise / utilisée |
+| --- | --- |
+| Application Adom | `1.0.0` (tag de départ `v0.1.0`, tag final `v1.0.0`) |
+| Node.js | `>= 18` (testé sur Node.js `22 LTS`) |
+| npm | `>= 9` |
+| `@caporal/core` | `^2.0.7` (parseur CLI) |
+| `vega` | `^5.33.1` (rendu graphique SVG) |
+| `vega-lite` | `^5.23.0` (spécification graphique EF4/EF5) |
+| Tests automatisés | `node:test` natif (aucune dépendance externe) |
 
-## Installation
+## Installation pas à pas
 
 ```bash
+git clone https://github.com/cookkydn/Adom-livrable3.git
+cd Adom-livrable3
 npm install
 ```
 
-## Lancement
+Vérifier l'installation et la version :
 
 ```bash
-npm start
+node src/cli.js --version
+node src/cli.js --help
 ```
 
-Sans argument, la commande affiche l'aide de la CLI.
+## Commandes principales (EF1 à EF7)
 
-Commandes principales (EF1–EF7) :
+Les commandes s'exécutent via `node src/cli.js <commande>` ou `npm start -- <commande>` (sans argument, l'aide s'affiche).
 
 ```bash
-npm start -- validate <fichiers-ou-dossiers...> [--strict]
-npm start -- show <fichiers-ou-dossiers...> --client <nom> --week <semaine>
-npm start -- conflicts <fichiers-ou-dossiers...> [--week <semaine> | --from <semaine> --to <semaine>]
-npm start -- graphsem intervenant NULL --worker "C. Gross" --dir data_SujetA --out weekly_gross.svg --force
-npm start -- graphdist "M. Alberti" 20 --dir data_SujetA --out daily_alberti_s20.svg --force
-npm start -- import-ics agenda.ics --worker "M. Champs -- Infirmière" --year 2026 --output import --verify data_SujetA
-npm start -- export-ics data_SujetA --worker "C. Gross" --year 2026 --output exports/gross.ics
+# EF1 - Valider des fichiers ou dossiers PLA (sans les modifier)
+node src/cli.js validate data_SujetA
+node src/cli.js validate data_SujetA --strict
+
+# EF2 - Consulter le planning d'un bénéficiaire ou d'un intervenant
+node src/cli.js show data_SujetA --client "M. Alberti" --week 20 --format list
+node src/cli.js show data_SujetA --worker "C. Gross" --week 20 --day lundi --full
+
+# EF3 - Détecter les conflits (C1 à C4) entre plannings
+node src/cli.js conflicts data_SujetA --from 1 --to 52
+node src/cli.js conflicts data_SujetA --week 20 --output rapport_conflits.txt
+
+# EF4 - Graphique SVG du nombre d'interventions par semaine
+node src/cli.js graphsem domicile NULL --dir data_SujetA --client "M. Alberti" --from 1 --to 52 --output alberti.svg --force
+node src/cli.js graphsem intervenant NULL --dir data_SujetA --worker "C. Gross" --from 1 --to 52 --output gross.svg --force
+
+# EF5 - Graphique SVG du nombre d'intervenants distincts par jour
+node src/cli.js graphdist "M. Alberti" 20 --dir data_SujetA --output alberti_s20.svg --force
+
+# EF6 - Exporter un planning vers un fichier iCalendar (.ics)
+node src/cli.js export-ics data_SujetA --worker "C. Gross" --year 2026 --output exports/gross.ics
+
+# EF7 - Importer un agenda iCalendar (.ics) en fichiers PLA avec vérification de conflits
+node src/cli.js import-ics test/data/champs.ics --worker "M. Champs -- Infirmière" --year 2026 --output import_pla --verify data_SujetA
 ```
 
-Pour valider directement le jeu de données fourni :
+Raccourci pour valider le jeu de données fourni :
 
 ```bash
 npm run validate:data
 ```
 
-> `npm run` seul liste les scripts disponibles (comportement de npm) ; utilise `npm start` pour lancer l'application.
-
-## Vérification du code
+## Vérification et tests
 
 ```bash
-npm run check   # vérifie la syntaxe JavaScript (sans exécuter)
-npm test        # lance les tests unitaires (node:test, aucune dépendance)
+npm run check   # vérifie la syntaxe JavaScript des fichiers src/ et test/
+npm test        # lance toute la suite de tests unitaires et de performance (node:test)
 ```
 
-Les tests s'appuient sur le jeu de données `data_SujetA/`. Si les dossiers sont
-absents, les tests correspondants sont ignorés avec un message explicite.
+Les tests s'appuient sur le jeu de données de référence `data_SujetA/` (3 plannings de domicile pour M. Alberti dans `planningDom/` et 3 plannings d'intervenant pour C. Gross dans `planningInterv/`).
 
-## Documentation
+## Documentation et Wiki
 
-La documentation détaillée est dans [`docs/README.md`](docs/README.md).
-Les divergences/ambiguïtés du cahier des charges et les décisions prises sont dans
-[`docs/PROBLEMES_CDC.md`](docs/PROBLEMES_CDC.md).
-Le guide pour contribuer sans être développeur est dans
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Wiki GitHub :** [Accueil du Wiki](https://github.com/cookkydn/Adom-livrable3/wiki)
+  - [Guide de démarrage utilisateur](https://github.com/cookkydn/Adom-livrable3/wiki/Guide-utilisateur) : prise en main rapide et exemples de commandes.
+  - [Guide développeur et maintenance](https://github.com/cookkydn/Adom-livrable3/wiki/Guide-developpeur) : architecture du code, modèle interne, tests et pistes d'évolution à moyen terme.
+  - **Plan de test et résultats de recette :** lien public accessible depuis le Wiki GitHub.
+- **Documentation dans le dépôt :**
+  - [`docs/README.md`](docs/README.md) : référence complète des commandes et options.
+  - [`docs/PROBLEMES_CDC.md`](docs/PROBLEMES_CDC.md) : ambiguïtés du cahier des charges et décisions techniques.
+  - [`CONTRIBUTING.md`](CONTRIBUTING.md) : guide de contribution au projet.
 
-## Données de test
+## Arborescence du dépôt
 
-Le dossier `data_SujetA/` reprend le jeu de référence du cahier des charges :
-
-- `planningDom/` : 3 plannings de domicile (M. Alberti, semaines S1–19, S20, S21–52) ;
-- `planningInterv/` : 3 plannings d'intervenant (C. Gross, mêmes périodes).
-
-## Arborescence
-
-```
-Adom/
+```text
+Adom-livrable3/
 ├── package.json
-├── .gitignore
+├── LICENCE
 ├── README.md
 ├── CONTRIBUTING.md
 ├── Cahier des charges.pdf
 ├── data_SujetA/
 │   ├── planningDom/
-│   │   └── *.pla
 │   └── planningInterv/
-│       └── *.pla
 ├── docs/
 │   ├── README.md
-│   └── PROBLEMES_CDC.md
+│   ├── PROBLEMES_CDC.md
+│   └── exemples_graphiques/
 ├── src/
 │   ├── cli.js
-│   ├── conflict.js
+│   ├── pla.js
 │   ├── consult.js
+│   ├── conflict.js
 │   ├── graph.js
 │   ├── ical.js
-│   └── pla.js
+│   └── ical/
+│       ├── time.js
+│       ├── import.js
+│       └── export.js
 └── test/
     ├── data/
     │   ├── champs.ics
     │   └── sample.ics
+    ├── cli.test.js
     ├── conflict.test.js
     ├── consult.test.js
     ├── graph.test.js
     ├── ical.test.js
+    ├── perf.test.js
     └── pla.test.js
 ```
+
+## Auteurs
+
+- **Maintenance et évolution (Phase C / Livrable 3) - Équipe WhiteRock :**
+  - BAH Alhadji
+  - BENSABEUR Mohamed-Hichem
+  - KRIMI Malek
+  - NICOLAS Elouann
+- **Implémentation initiale (Phase B / Livrable 2) :** Équipe **Hadès**
+
+## Licence
+
+Ce projet est distribué sous **licence MIT**. Vous pouvez utiliser, copier, modifier et redistribuer le code source librement, sous réserve de conserver la mention de copyright et le texte de la licence disponibles dans le fichier [`LICENCE`](LICENCE).
